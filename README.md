@@ -61,7 +61,9 @@ npm run build && npm run test:e2e   # Playwright, поднимает production-
 
 ## Production / Telegram
 
-**Пошаговая инструкция: [`deploy/DEPLOY.md`](deploy/DEPLOY.md)** (VPS + Docker + Caddy HTTPS + BotFather).
+Пошаговые инструкции:
+- **[`deploy/DEPLOY_CLOUDFLARE.md`](deploy/DEPLOY_CLOUDFLARE.md)** — VPS + Docker + Cloudflare Tunnel (без открытых портов)
+- [`deploy/DEPLOY.md`](deploy/DEPLOY.md) — VPS + Docker + Caddy (свой HTTPS)
 
 1. **BotFather**: `/newbot` → получить токен; `/newapp` → привязать Mini App к HTTPS-URL сервера, задать short name.
 2. На сервере создать `.env` (только там, не в git и не в чате):
