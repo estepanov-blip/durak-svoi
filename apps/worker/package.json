@@ -1,0 +1,8 @@
+{
+  "name": "@durak/worker",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@durak/shared": "*" },
+  "devDependencies": { "@cloudflare/workers-types": "^4.20250101.0" }
+}

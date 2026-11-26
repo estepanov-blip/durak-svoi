@@ -63,6 +63,7 @@ export function App() {
   const connected = useStore((s) => s.connected);
   const snap = useStore((s) => s.snap);
   const authError = useStore((s) => s.authError);
+  const roomPending = useStore((s) => s.roomPending);
   const [screen, setScreen] = useState<Screen>('menu');
   const [booting, setBooting] = useState(true);
   const [confirmLeave, setConfirmLeave] = useState(false);
@@ -124,7 +125,7 @@ export function App() {
           <p>{authError ?? 'Откройте приложение через Telegram-бота.'}</p>
         </div>
       );
-  } else if (!connected && !snap) body = <div className="center-msg"><div className="spinner" /><p className="muted">Подключаемся…</p></div>;
+  } else if ((!connected || roomPending) && !snap) body = <div className="center-msg"><div className="spinner" /><p className="muted">Подключаемся…</p></div>;
   else if (snap?.status === 'lobby') body = <Lobby snap={snap} onLeave={leave} />;
   else if (snap?.status === 'playing' && snap.game) body = <Game snap={snap} onLeave={() => setConfirmLeave(true)} />;
   else if (snap?.status === 'results') body = <Results snap={snap} onMenu={leave} />;

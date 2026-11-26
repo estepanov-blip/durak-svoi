@@ -1,4 +1,3 @@
-import { io, Socket } from 'socket.io-client';
 import { useSyncExternalStore } from 'react';
 import type { Ack, ChatMessage, Reaction, RoomSnapshot } from '@durak/shared';
 import { ERROR_TEXT_RU } from '@durak/shared';
@@ -37,6 +36,7 @@ interface State {
   mutePopups: boolean;
   authError: string | null;
   pendingStartParam: string | null;
+  roomPending: boolean;
 }
 
 const SS = sessionStorage;
@@ -58,6 +58,7 @@ let state: State = {
   mutePopups: LS.getItem('durak.mutePopups') === '1',
   authError: null,
   pendingStartParam: startParam(),
+  roomPending: false,
 };
 const listeners = new Set<() => void>();
 function set(p: Partial<State>) {
@@ -75,7 +76,16 @@ export function useStore<T>(sel: (s: State) => T): T {
 }
 export const getState = () => state;
 
-let socket: Socket | null = null;
+let token: string | null = null;
+let ws: WebSocket | null = null;
+let wsRoom: string | null = null;
+let backoff = 500;
+let reqSeq = 0;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let pingTimer: ReturnType<typeof setInterval> | null = null;
+let lastPong = 0;
+const pending = new Map<number, (a: Ack<any>) => void>();
+const openWaiters: (() => void)[] = [];
 let toastSeq = 0;
 
 export function toast(text: string, kind: Toast['kind'] = 'info', ms = 2600) {
@@ -96,14 +106,20 @@ export async function loadConfig(): Promise<ServerConfig> {
   return c;
 }
 
+function onAuthed(t: string, me: Me) {
+  token = t;
+  set({ me, connected: true, authError: null });
+  const roomId = SS.getItem('durak.room');
+  if (roomId) openRoom(roomId);
+}
+
 /** Telegram auth inside Telegram; otherwise dev auth (local only). */
 export async function authenticate(devName?: string): Promise<boolean> {
   const cached = SS.getItem('durak.session');
   if (cached) {
     const c = JSON.parse(cached);
     if (c.exp > Date.now()) {
-      set({ me: c.me });
-      connect(c.token);
+      onAuthed(c.token, c.me);
       return true;
     }
   }
@@ -123,98 +139,214 @@ export async function authenticate(devName?: string): Promise<boolean> {
     }
     res = await fetch('/api/auth/dev', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: devName, deviceId }) });
   }
-  const j = await res.json();
+  const j = await res.json().catch(() => ({ ok: false, error: 'NO_CONNECTION' }));
   if (!j.ok) {
     set({ authError: errText(j.error) });
     return false;
   }
   SS.setItem('durak.session', JSON.stringify({ token: j.token, me: j.user, exp: Date.now() + 11 * 3600_000 }));
-  set({ me: j.user, authError: null });
-  connect(j.token);
+  onAuthed(j.token, j.user);
   return true;
 }
 
-// ---------------- socket ----------------
-
-function connect(token: string) {
-  socket?.close();
-  socket = io({ auth: { token }, transports: ['websocket', 'polling'], reconnectionDelay: 500, reconnectionDelayMax: 4000 });
-  socket.on('connect', async () => {
-    set({ connected: true, everConnected: true });
-    const roomId = state.snap?.roomId ?? SS.getItem('durak.room');
-    if (roomId) {
-      const a = await emit<RoomSnapshot>('room:resume', { roomId });
-      if (a.ok && a.data) {
-        applySnap(a.data);
-        loadChat(roomId);
-      } else {
-        SS.removeItem('durak.room');
-        set({ snap: null });
-      }
-    }
-  });
-  socket.on('disconnect', () => set({ connected: false }));
-  socket.on('connect_error', (e) => {
-    if (e.message === 'UNAUTHORIZED' || e.message === 'SESSION_EXPIRED') {
+async function api<T>(path: string, body: object): Promise<Ack<T>> {
+  try {
+    const r = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    if (r.status === 401) {
       SS.removeItem('durak.session');
       location.reload();
     }
-  });
-  socket.on('state:sync', (s: RoomSnapshot) => applySnap(s));
-  socket.on('chat:message', (m: ChatMessage) => {
-    if (state.snap?.roomId !== m.roomId || state.chat.some((x) => x.id === m.id)) return;
-    const mine = m.userId === state.me?.id;
-    const muted = state.mutedUsers.includes(m.userId);
-    set({ chat: [...state.chat, m].slice(-200), unread: state.chatOpen || mine || muted ? state.unread : state.unread + 1 });
-    if (!state.chatOpen && !mine && !muted && !state.mutePopups) toast(`${m.name}: ${m.text.slice(0, 80)}`, 'chat', 3500);
-  });
-  socket.on('room:reaction', (r: Reaction) => {
-    if (state.snap?.roomId !== r.roomId || state.mutedUsers.includes(r.from)) return;
-    set({ reactions: [...state.reactions.filter((x) => x.from !== r.from), r] });
-    setTimeout(() => set({ reactions: state.reactions.filter((x) => x !== r) }), 3000);
-  });
-  socket.on('room:closed', () => {
-    toast('Стол закрыт', 'error');
-    leaveLocal();
-  });
+    return (await r.json()) as Ack<T>;
+  } catch {
+    return { ok: false, error: 'NO_CONNECTION' };
+  }
+}
+
+// ---------------- room WebSocket ----------------
+
+function openRoom(roomId: string) {
+  if (wsRoom === roomId && ws) return;
+  closeWs();
+  wsRoom = roomId;
+  SS.setItem('durak.room', roomId);
+  set({ roomPending: true });
+  backoff = 500;
+  connectWs();
+}
+
+function closeWs() {
+  wsRoom = null;
+  if (retryTimer) clearTimeout(retryTimer);
+  if (pingTimer) clearInterval(pingTimer);
+  const w = ws;
+  ws = null;
+  try {
+    w?.close(1000, 'leave');
+  } catch {
+    /* ignore */
+  }
+  failPending();
+}
+
+function failPending() {
+  for (const [, res] of pending) res({ ok: false, error: 'NO_CONNECTION' });
+  pending.clear();
+}
+
+function connectWs() {
+  if (!wsRoom || !token) return;
+  const roomId = wsRoom;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const w = new WebSocket(`${proto}://${location.host}/ws?room=${roomId}&token=${encodeURIComponent(token)}`);
+  ws = w;
+  w.onopen = () => {
+    if (ws !== w) return;
+    backoff = 500;
+    lastPong = Date.now();
+    set({ connected: true, everConnected: true });
+    openWaiters.splice(0).forEach((f) => f());
+    loadChat(roomId);
+    if (pingTimer) clearInterval(pingTimer);
+    pingTimer = setInterval(() => {
+      if (ws !== w) return;
+      if (Date.now() - lastPong > 45_000) return w.close(4000, 'stale');
+      try {
+        w.send('{"t":"ping"}');
+      } catch {
+        /* closing */
+      }
+    }, 20_000);
+  };
+  w.onmessage = (e) => {
+    let m: any;
+    try {
+      m = JSON.parse(String(e.data));
+    } catch {
+      return;
+    }
+    if (m.t === 'pong') lastPong = Date.now();
+    else if (m.t === 'ack') {
+      const res = pending.get(m.id);
+      pending.delete(m.id);
+      res?.(m.a);
+    } else if (m.t === 'ev') onEvent(m.ev, m.p);
+  };
+  w.onclose = (e) => {
+    if (ws !== w) return;
+    ws = null;
+    if (pingTimer) clearInterval(pingTimer);
+    failPending();
+    if (e.code === 4401) {
+      SS.removeItem('durak.session');
+      location.reload();
+      return;
+    }
+    if (e.code === 4404) {
+      leaveLocal();
+      return;
+    }
+    set({ connected: false });
+    if (wsRoom === roomId) {
+      retryTimer = setTimeout(connectWs, backoff);
+      backoff = Math.min(backoff * 2, 5000);
+    }
+  };
+}
+
+function onEvent(ev: string, p: any) {
+  switch (ev) {
+    case 'state:sync':
+      return applySnap(p as RoomSnapshot);
+    case 'chat:message': {
+      const m = p as ChatMessage;
+      if (state.snap?.roomId !== m.roomId || state.chat.some((x) => x.id === m.id)) return;
+      const mine = m.userId === state.me?.id;
+      const muted = state.mutedUsers.includes(m.userId);
+      set({ chat: [...state.chat, m].slice(-200), unread: state.chatOpen || mine || muted ? state.unread : state.unread + 1 });
+      if (!state.chatOpen && !mine && !muted && !state.mutePopups) toast(`${m.name}: ${m.text.slice(0, 80)}`, 'chat', 3500);
+      return;
+    }
+    case 'room:reaction': {
+      const r = p as Reaction;
+      if (state.snap?.roomId !== r.roomId || state.mutedUsers.includes(r.from)) return;
+      set({ reactions: [...state.reactions.filter((x) => x.from !== r.from), r] });
+      setTimeout(() => set({ reactions: state.reactions.filter((x) => x !== r) }), 3000);
+      return;
+    }
+    case 'room:closed':
+      toast('Стол закрыт', 'error');
+      return leaveLocal();
+    case 'room:error':
+      toast(errText(p?.error), 'error');
+      return leaveLocal();
+  }
 }
 
 function applySnap(s: RoomSnapshot) {
   const cur = state.snap;
   if (cur && cur.roomId === s.roomId && s.version < cur.version) return;
   if (!cur || cur.roomId !== s.roomId) set({ chat: [], unread: 0, reactions: [] });
-  SS.setItem('durak.room', s.roomId);
-  set({ snap: s, clockOffset: s.serverNow - Date.now() });
+  set({ snap: s, clockOffset: s.serverNow - Date.now(), roomPending: false });
 }
 
-export function emit<T = unknown>(ev: string, payload: object, timeoutMs = 8000): Promise<Ack<T>> {
+function waitOpen(ms: number): Promise<boolean> {
+  if (ws && ws.readyState === WebSocket.OPEN) return Promise.resolve(true);
   return new Promise((res) => {
-    if (!socket) return res({ ok: false, error: 'NO_CONNECTION' });
-    socket.timeout(timeoutMs).emit(ev, payload, (err: unknown, a: Ack<T>) => res(err ? { ok: false, error: 'TIMEOUT' } : a));
+    const t = setTimeout(() => res(false), ms);
+    openWaiters.push(() => {
+      clearTimeout(t);
+      res(true);
+    });
   });
 }
 
-/** Room command with actionId + expectedVersion. Retries the SAME actionId on transport timeout (idempotent). */
+export async function emit<T = unknown>(ev: string, p: object, timeoutMs = 8000): Promise<Ack<T>> {
+  if (!wsRoom) return { ok: false, error: 'NO_ROOM' };
+  if (!(await waitOpen(timeoutMs))) return { ok: false, error: 'TIMEOUT' };
+  const id = ++reqSeq;
+  return new Promise((res) => {
+    const t = setTimeout(() => {
+      pending.delete(id);
+      res({ ok: false, error: 'TIMEOUT' });
+    }, timeoutMs);
+    pending.set(id, (a) => {
+      clearTimeout(t);
+      res(a as Ack<T>);
+    });
+    try {
+      ws!.send(JSON.stringify({ t: 'req', id, ev, p }));
+    } catch {
+      pending.delete(id);
+      clearTimeout(t);
+      res({ ok: false, error: 'TIMEOUT' });
+    }
+  });
+}
+
+/** Room command with actionId + expectedVersion. Retries the SAME actionId after a dropped connection (idempotent). */
 export async function cmd(ev: string, extra: object = {}, { silent = false } = {}): Promise<Ack> {
   const s = state.snap;
   if (!s) return { ok: false, error: 'NO_ROOM' };
   const payload = { roomId: s.roomId, actionId: uuid(), expectedVersion: s.version, ...extra };
   let a = await emit(ev, payload);
-  for (let i = 0; i < 2 && a.error === 'TIMEOUT'; i++) a = await emit(ev, payload);
+  for (let i = 0; i < 2 && (a.error === 'TIMEOUT' || a.error === 'NO_CONNECTION'); i++) a = await emit(ev, payload);
   if (!a.ok && !silent) toast(errText(a.error), 'error');
   return a;
 }
 
 export async function createRoom(p: object): Promise<Ack<{ roomId: string }>> {
-  const a = await emit<{ roomId: string }>('room:create', { actionId: uuid(), ...p });
+  const body = { actionId: uuid(), ...p };
+  let a = await api<{ roomId: string }>('/api/rooms', body);
+  if (a.error === 'NO_CONNECTION') a = await api<{ roomId: string }>('/api/rooms', body);
   if (!a.ok) toast(errText(a.error), 'error');
+  else openRoom(a.data!.roomId);
   return a;
 }
 
 export async function joinRoom(inviteToken: string, avatar?: string) {
-  const a = await emit<{ roomId: string }>('room:join', { inviteToken, avatar });
+  const a = await api<{ roomId: string }>('/api/join', { inviteToken, avatar });
   if (!a.ok) toast(errText(a.error), 'error');
-  else if (a.data) loadChat(a.data.roomId);
+  else openRoom(a.data!.roomId);
   return a;
 }
 
@@ -256,8 +388,9 @@ export async function leaveRoom() {
   leaveLocal();
 }
 export function leaveLocal() {
+  closeWs();
   SS.removeItem('durak.room');
-  set({ snap: null, chat: [], unread: 0, reactions: [], chatOpen: false });
+  set({ snap: null, chat: [], unread: 0, reactions: [], chatOpen: false, connected: true, roomPending: false });
 }
 export function consumeStartParam(): string | null {
   const p = state.pendingStartParam;

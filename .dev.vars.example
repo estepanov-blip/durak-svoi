@@ -1,0 +1,7 @@
+# Local `wrangler dev` only. Copy to .dev.vars (git-ignored).
+ENVIRONMENT=development
+DEV_AUTH=1
+SESSION_SECRET=local-dev-secret-0123456789abcdef0123
+# TELEGRAM_BOT_TOKEN=
+# BOT_USERNAME=
+# MINIAPP_SHORT_NAME=play

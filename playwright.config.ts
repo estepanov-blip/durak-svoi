@@ -20,18 +20,14 @@ export default defineConfig({
   },
   outputDir: 'test-results/artifacts',
   webServer: {
-    command: `node apps/server/dist/migrate.js && node apps/server/dist/index.js`,
+    // real Cloudflare runtime locally: workerd + Durable Objects + SQLite + static assets
+    command:
+      `rm -rf .wrangler/e2e-state && npx wrangler dev --port ${PORT} --persist-to .wrangler/e2e-state ` +
+      `--var ENVIRONMENT:development --var DEV_AUTH:1 --var SESSION_SECRET:e2e-secret-0123456789abcdef0123456789 ` +
+      `--var BOT_DELAY_MIN_MS:60 --var BOT_DELAY_MAX_MS:120`,
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: false,
-    timeout: 30_000,
-    env: {
-      NODE_ENV: 'test',
-      PORT: String(PORT),
-      DEV_AUTH: '1',
-      DATABASE_URL: process.env.E2E_DATABASE_URL ?? 'postgres://durak:durak@localhost:5432/durak_e2e',
-      BOT_DELAY_MIN_MS: '60',
-      BOT_DELAY_MAX_MS: '120',
-      LOG_SILENT: '1',
-    },
+    timeout: 120_000,
+    env: { CI: '1' },
   },
 });
