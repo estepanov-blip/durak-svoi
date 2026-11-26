@@ -1,0 +1,5 @@
+# Automatic HTTPS (Let's Encrypt). DOMAIN comes from .env, e.g. durak.example.ru
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy app:8080
+}

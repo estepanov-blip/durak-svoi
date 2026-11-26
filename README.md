@@ -61,6 +61,8 @@ npm run build && npm run test:e2e   # Playwright, поднимает production-
 
 ## Production / Telegram
 
+**Пошаговая инструкция: [`deploy/DEPLOY.md`](deploy/DEPLOY.md)** (VPS + Docker + Caddy HTTPS + BotFather).
+
 1. **BotFather**: `/newbot` → получить токен; `/newapp` → привязать Mini App к HTTPS-URL сервера, задать short name.
 2. На сервере создать `.env` (только там, не в git и не в чате):
    `NODE_ENV=production`, `SESSION_SECRET` (`openssl rand -hex 32`), `TELEGRAM_BOT_TOKEN`, `BOT_USERNAME`, `MINIAPP_SHORT_NAME`, `POSTGRES_PASSWORD`.

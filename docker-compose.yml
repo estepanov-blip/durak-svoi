@@ -1,11 +1,12 @@
-# Production-like stack: app + PostgreSQL. Put an HTTPS reverse proxy (Caddy/nginx) in front of :8080.
+# Production stack: Caddy (HTTPS) → app → PostgreSQL.
+# Requires in .env: DOMAIN, POSTGRES_PASSWORD, SESSION_SECRET, TELEGRAM_BOT_TOKEN, BOT_USERNAME, MINIAPP_SHORT_NAME
 services:
   db:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: durak
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-durak}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: durak
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -22,9 +23,25 @@ services:
     env_file: .env
     environment:
       NODE_ENV: production
-      DATABASE_URL: postgres://durak:${POSTGRES_PASSWORD:-durak}@db:5432/durak
+      DATABASE_URL: postgres://durak:${POSTGRES_PASSWORD}@db:5432/durak
       PORT: 8080
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
 volumes:
   pgdata:
+  caddy_data:
+  caddy_config:
