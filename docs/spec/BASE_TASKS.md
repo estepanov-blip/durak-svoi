@@ -1,0 +1,10 @@
+# Codex implementation plan
+1. Monorepo TypeScript: React/Vite, Node.js/Socket.IO, PostgreSQL, shared protocol, Vitest, Playwright. Docker Compose, .env.example, README. Не хранить токены в git.
+2. Чистый серверный reducer правил: phases lobby/attack/defend/take_pending/round_end/game_end, seeded RNG только в тестах, production crypto RNG. Тестировать все четыре комбинации toggles, лимиты, добор, козырь, перевод, ничью, выход игроков.
+3. Telegram initData проверять на сервере по официальному HMAC алгоритму, проверять auth_date, выдавать короткоживущую сессию. Dev auth только локально и явно выключена в production. Invite deep link, membership authorization.
+4. Socket protocol: room:create/join/ready/settings/start, game:attack/defend/transfer/pass/take, chat:send, room:rematch/leave, state:sync. Каждая команда содержит actionId и expectedVersion; сервер сериализует команды комнаты, проверяет роль, фазу и карты, возвращает ack/error. Идемпотентность, монотонная версия. Персональные snapshots: только свои карты, у других количество. Никогда не передавать порядок колоды клиенту. Хранить snapshot и события транзакционно, восстанавливать таймеры после рестарта. Один серверный процесс для MVP.
+5. UI по DESIGN.md: создать собственные SVG карты и компоненты, адаптивный стол, анимации, чат, reconnect, результаты. Проверить Telegram viewport и клавиатуру.
+6. E2E: два и шесть клиента, приглашение, все режимы, таймаут, повтор команды, reconnect, рестарт сервера, попытка чтения чужих карт/чата, XSS, rate limit, реванш. Проверить 24 карты и 5 игроков (отказ), настройки во время партии (отказ), чат при ходе (таймер не паузится). Проверить реальные Android/iOS Telegram после настройки бота.
+7. Release: HTTPS, bot setup через BotFather, migrations, backups, structured logs без приватных сообщений и токенов, health endpoint. Перед сдачей приложить результаты тестов и список известных дефектов.
+## Acceptance
+Друзья по ссылке завершают партию и реванш без перезагрузки; сервер отклоняет незаконные действия; чат не блокирует игру; восстановление не раскрывает чужие карты; все тесты проходят. Реальный Telegram smoke test обязателен для релиза.

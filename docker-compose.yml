@@ -1,0 +1,30 @@
+# Production-like stack: app + PostgreSQL. Put an HTTPS reverse proxy (Caddy/nginx) in front of :8080.
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: durak
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-durak}
+      POSTGRES_DB: durak
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U durak"]
+      interval: 5s
+      retries: 10
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://durak:${POSTGRES_PASSWORD:-durak}@db:5432/durak
+      PORT: 8080
+    ports:
+      - "8080:8080"
+volumes:
+  pgdata:
