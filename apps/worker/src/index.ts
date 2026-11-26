@@ -40,17 +40,27 @@ export default {
     if (!path.startsWith('/api/') && path !== '/ws') return env.ASSETS.fetch(req);
 
     try {
-      if (path === '/api/health') return json({ ok: true, storage: 'durable-objects', configured: !!sessionSecret(env) && !!env.TELEGRAM_BOT_TOKEN });
+      if (path === '/api/health') {
+        // presence flags only — never values
+        const checks = {
+          TELEGRAM_BOT_TOKEN: !!env.TELEGRAM_BOT_TOKEN && /^\d+:[\w-]{20,}$/.test(env.TELEGRAM_BOT_TOKEN.trim()),
+          SESSION_SECRET: !!sessionSecret(env),
+          BOT_USERNAME: !!env.BOT_USERNAME,
+          MINIAPP_SHORT_NAME: !!env.MINIAPP_SHORT_NAME,
+        };
+        return json({ ok: true, storage: 'durable-objects', configured: checks.TELEGRAM_BOT_TOKEN && checks.SESSION_SECRET, checks });
+      }
 
       if (path === '/api/config')
         return json({ devAuth: devAuthEnabled(env), botUsername: env.BOT_USERNAME || null, miniAppShortName: env.MINIAPP_SHORT_NAME || null });
 
       if (path === '/api/auth/telegram' && req.method === 'POST') {
         const secret = sessionSecret(env);
-        if (!env.TELEGRAM_BOT_TOKEN || !secret) return json({ ok: false, error: 'TELEGRAM_NOT_CONFIGURED' }, 503);
+        if (!env.TELEGRAM_BOT_TOKEN) return json({ ok: false, error: 'TELEGRAM_NOT_CONFIGURED' }, 503);
+        if (!secret) return json({ ok: false, error: 'SESSION_SECRET_NOT_CONFIGURED' }, 503);
         const body = await readJson(req);
         try {
-          const { user, startParam } = await verifyTelegramInitData(body.initData, env.TELEGRAM_BOT_TOKEN, Number(env.INITDATA_MAX_AGE_SEC ?? 86400));
+          const { user, startParam } = await verifyTelegramInitData(body.initData, env.TELEGRAM_BOT_TOKEN.trim(), Number(env.INITDATA_MAX_AGE_SEC ?? 86400));
           const u: SessionUser = {
             uid: `tg:${user.id}`,
             name: displayNameFromTelegram(user),

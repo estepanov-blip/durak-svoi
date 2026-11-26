@@ -164,4 +164,8 @@ export const ERROR_TEXT_RU: Record<string, string> = {
   CAPACITY_BELOW_MEMBERS: 'За столом уже больше участников',
   UNAUTHORIZED: 'Требуется авторизация',
   CHAT_DISABLED: 'В практике чат недоступен',
+  TELEGRAM_NOT_CONFIGURED: 'Сервер не настроен: не задан секрет TELEGRAM_BOT_TOKEN в Cloudflare',
+  SESSION_SECRET_NOT_CONFIGURED: 'Сервер не настроен: секрет SESSION_SECRET не задан или короче 32 символов',
+  INITDATA_BAD_HASH: 'Токен бота в Cloudflare не совпадает с ботом, через которого открыто приложение',
+  INITDATA_EXPIRED: 'Сессия Telegram устарела — перезапустите приложение',
 };
