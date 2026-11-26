@@ -37,9 +37,14 @@ export const inTelegram = !!tg;
 
 export function initTelegram() {
   const root = document.documentElement;
+  // Use the SMALLEST reported height: on some Android builds Telegram's viewportHeight is larger than the
+  // area really visible above the navigation bar, which pushed the action bar and chat input off-screen.
   const setH = () => {
-    const h = tg?.viewportHeight || window.visualViewport?.height || window.innerHeight;
-    root.style.setProperty('--app-height', `${Math.round(h)}px`);
+    const cands = [window.innerHeight, window.visualViewport?.height, tg?.viewportHeight, document.documentElement.clientHeight].filter(
+      (x): x is number => typeof x === 'number' && x > 200,
+    );
+    const h = cands.length ? Math.min(...cands) : window.innerHeight;
+    root.style.setProperty('--app-height', `${Math.floor(h)}px`);
   };
   setH();
   window.visualViewport?.addEventListener('resize', setH);
@@ -55,6 +60,10 @@ export function initTelegram() {
     /* older clients */
   }
   tg.onEvent('viewportChanged', setH);
+  tg.onEvent('safeAreaChanged', setH);
+  tg.onEvent('contentSafeAreaChanged', setH);
+  setTimeout(setH, 300);
+  setTimeout(setH, 1000);
   document.body.classList.add('in-telegram');
 }
 
@@ -102,4 +111,17 @@ export function shareLink(url: string, text: string): boolean {
   if (!tg) return false;
   tg.openTelegramLink(`https://t.me/share/url?url=${encodeURIComponent(url)}&text=${encodeURIComponent(text)}`);
   return true;
+}
+
+/** Screen metrics for remote debugging (tap the header title 5 times). */
+export function viewportReport(): string {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (n: string) => cs.getPropertyValue(n).trim() || '0';
+  const w = window.Telegram?.WebApp as (TgWebApp & { isExpanded?: boolean }) | undefined;
+  return [
+    `platform=${w?.platform ?? 'web'} v${w?.version ?? '-'} expanded=${w?.isExpanded ?? '-'}`,
+    `inner=${window.innerWidth}x${window.innerHeight} vv=${Math.round(window.visualViewport?.height ?? 0)} tgVH=${Math.round(w?.viewportHeight ?? 0)} stable=${Math.round(w?.viewportStableHeight ?? 0)}`,
+    `app=${v('--app-height')} dpr=${window.devicePixelRatio} font=${cs.fontSize}`,
+    `tgSafe b=${v('--tg-safe-area-inset-bottom')} t=${v('--tg-safe-area-inset-top')} content b=${v('--tg-content-safe-area-inset-bottom')} t=${v('--tg-content-safe-area-inset-top')}`,
+  ].join(' | ');
 }

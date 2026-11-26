@@ -253,6 +253,49 @@ function connectWs() {
   };
 }
 
+/** Drop a socket we believe is dead and reconnect at once (don't wait for the browser's close timeout). */
+function forceReconnect(w: WebSocket) {
+  if (ws !== w) return;
+  ws = null;
+  w.onclose = null;
+  try {
+    w.close(4000, 'stale');
+  } catch {
+    /* ignore */
+  }
+  if (pingTimer) clearInterval(pingTimer);
+  failPending();
+  set({ connected: false });
+  backoff = 500;
+  connectWs();
+}
+
+/** After the app returns from background (Telegram minimized, screen off), verify the socket in ~3 s. */
+function checkAlive() {
+  if (!wsRoom || !token) return;
+  const w = ws;
+  if (!w) {
+    if (retryTimer) clearTimeout(retryTimer);
+    backoff = 500;
+    return connectWs();
+  }
+  if (w.readyState !== WebSocket.OPEN) return;
+  const sentAt = Date.now();
+  try {
+    w.send('{"t":"ping"}');
+  } catch {
+    return forceReconnect(w);
+  }
+  setTimeout(() => {
+    if (ws === w && lastPong < sentAt) forceReconnect(w);
+  }, 3500);
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkAlive());
+  window.addEventListener('online', checkAlive);
+  window.addEventListener('focus', checkAlive);
+}
+
 function onEvent(ev: string, p: any) {
   switch (ev) {
     case 'state:sync':
@@ -328,8 +371,11 @@ export async function cmd(ev: string, extra: object = {}, { silent = false } = {
   const s = state.snap;
   if (!s) return { ok: false, error: 'NO_ROOM' };
   const payload = { roomId: s.roomId, actionId: uuid(), expectedVersion: s.version, ...extra };
-  let a = await emit(ev, payload);
-  for (let i = 0; i < 2 && (a.error === 'TIMEOUT' || a.error === 'NO_CONNECTION'); i++) a = await emit(ev, payload);
+  let a = await emit(ev, payload, 6000);
+  if (a.error === 'TIMEOUT' || a.error === 'NO_CONNECTION') {
+    if (ws) forceReconnect(ws); // the socket is probably dead — reconnect and retry the SAME actionId once
+    a = await emit(ev, payload, 6000);
+  }
   if (!a.ok && !silent) toast(errText(a.error), 'error');
   return a;
 }

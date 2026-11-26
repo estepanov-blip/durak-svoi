@@ -21,8 +21,8 @@ async function uiStep(page: Page): Promise<boolean> {
     const target = q('.pair.target');
     if (target) return target.click(), true;
     const legal = q('.hand .hc.legal');
-    const pass = q('[data-testid="act-pass"]:not(:disabled)');
-    const take = q('[data-testid="act-take"]:not(:disabled)');
+    const pass = q('[data-testid="act-pass"]:not([aria-disabled="true"])');
+    const take = q('[data-testid="act-take"]:not([aria-disabled="true"])');
     // throwers: pass half the time to keep games short
     if (pass && legal && Math.random() < 0.5) return pass.click(), true;
     if (legal) return legal.click(), true;
@@ -74,17 +74,24 @@ for (const width of [320, 390, 430]) {
     await page.getByTestId('menu-practice').click();
     // fill all five bot slots
     for (let i = 3; i < 5; i++) await page.getByRole('button', { name: 'Добавить бота' }).first().click();
+    await page.getByRole('button', { name: '52 карты' }).click(); // keep a deck so the trump card is on the table
     await page.getByTestId('practice-start').click();
     await expect(page.getByTestId('status')).toBeVisible();
     await expect(page.locator('.seat')).toHaveCount(5);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
+    const vh = await page.evaluate(() => window.innerHeight);
     for (const id of ['act-pass', 'act-take']) {
       const b = await page.getByTestId(id).boundingBox();
       expect(b!.x).toBeGreaterThanOrEqual(0);
       expect(b!.x + b!.width).toBeLessThanOrEqual(width);
+      expect(b!.y + b!.height).toBeLessThanOrEqual(vh); // fully on screen (Android bottom cut regression)
       expect(b!.height).toBeGreaterThanOrEqual(44);
     }
+    // the trump is readable: deck card ≥ 54 px wide
+    const trumpLoc = page.locator('.deck-stack .trump');
+    const trump = (await trumpLoc.count()) ? await trumpLoc.boundingBox() : null; // 36 cards × 6 players → deck empty
+    if (trump) expect(Math.min(trump.width, trump.height)).toBeGreaterThanOrEqual(54);
     await page.waitForTimeout(800);
     await page.screenshot({ path: `test-results/shots/table-6p-${width}.png` });
   });
@@ -161,6 +168,41 @@ test('friends: six clients at 320px', async ({ browser }) => {
   // late joiner is rejected
   const late = await newPlayer(browser, 'Поздний', u.pathname + u.search, 320, 640);
   await expect(late.locator('.toast.error')).toBeVisible();
+});
+
+test('unavailable action explains why on tap', async ({ browser }) => {
+  const page = await newPlayer(browser, 'Подсказка');
+  await page.getByTestId('menu-practice').click();
+  await page.getByTestId('practice-start').click();
+  await expect(page.getByTestId('status')).toBeVisible();
+  // wait until it's not our defence, then tap «Взять»
+  for (let i = 0; i < 40; i++) {
+    if ((await page.getByTestId('act-take').getAttribute('aria-disabled')) === 'true') break;
+    await page.waitForTimeout(150);
+  }
+  if ((await page.getByTestId('act-take').getAttribute('aria-disabled')) === 'true') {
+    await page.getByTestId('act-take').tap({ force: true }); // aria-disabled on purpose: the tap must explain the rule
+    await expect(page.locator('.toast').last()).toBeVisible();
+  }
+});
+
+test('short Android-like viewport keeps action bar and chat input on screen', async ({ browser }) => {
+  const host = await newPlayer(browser, 'Андроид', '/', 412, 640);
+  await host.getByTestId('menu-friends').click();
+  await host.getByTestId('create-table').click();
+  const link = await host.getByTestId('invite').getAttribute('data-link');
+  const u = new URL(link!);
+  const g = await newPlayer(browser, 'Гость', u.pathname + u.search, 412, 640);
+  await g.getByTestId('ready').click();
+  await host.getByTestId('start-game').click();
+  await expect(host.getByTestId('status')).toBeVisible();
+  const take = (await host.getByTestId('act-take').boundingBox())!;
+  expect(take.y + take.height).toBeLessThanOrEqual(640);
+  await host.getByTestId('chat-open').click();
+  await host.waitForTimeout(500); // let the slide-up animation finish
+  const inp = (await host.getByTestId('chat-input').boundingBox())!;
+  expect(inp.y + inp.height).toBeLessThanOrEqual(640);
+  await host.screenshot({ path: 'test-results/shots/android-640-chat.png' });
 });
 
 test('reduced motion disables animations', async ({ browser }) => {

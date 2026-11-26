@@ -122,6 +122,30 @@ export function Game({ snap, onLeave }: { snap: RoomSnapshot; onLeave: () => voi
     run('game:transfer', { card: c });
   };
 
+  /** Tapping an unavailable action explains the rule instead of silently doing nothing. */
+  const explain = (what: 'pass' | 'take' | 'transfer') => {
+    haptic.error();
+    if (busy) return toast('Ход отправляется…', 'info', 1200);
+    const amDef = g.defender === me.id;
+    let t = '';
+    if (what === 'pass') {
+      if (g.phase === 'attack') t = g.attacker === me.id ? 'Сначала сходите картой' : 'Сейчас ходит другой игрок';
+      else if (amDef) t = '«Бито» объявляет атакующий, когда все ваши карты побиты';
+      else if (g.unbeaten > 0) t = 'Ждём, пока защитник отобьётся или возьмёт';
+      else t = 'Вам нечего подкинуть — ждём остальных';
+    } else if (what === 'take') {
+      if (!amDef) t = 'Брать карты может только тот, кто отбивается';
+      else if (g.phase === 'take_pending') t = 'Вы уже берёте — ждём, пока подкинут';
+      else if (g.unbeaten === 0) t = 'Все карты побиты — брать нечего';
+      else t = 'Сейчас взять нельзя';
+    } else {
+      if (!amDef || g.phase !== 'defend') t = 'Переводить может только отбивающийся';
+      else if (g.table.some((p) => p.d)) t = 'Перевод возможен только до первой побитой карты';
+      else t = 'Нужна карта того же достоинства, и у следующего игрока должно хватать карт';
+    }
+    toast(t, 'info', 2200);
+  };
+
   // status line
   const name = (id: string) => (id === me.id ? 'Вы' : memberById[id]?.name ?? '?');
   let status = '';
@@ -242,15 +266,30 @@ export function Game({ snap, onLeave }: { snap: RoomSnapshot; onLeave: () => voi
           <button className="round-btn" onClick={() => setPicker(true)} aria-label="Реакция">
             🙂
           </button>
-          <button className="act" disabled={!L?.pass || busy} onClick={() => run('game:pass')} data-testid="act-pass">
+          <button
+            className="act"
+            aria-disabled={!L?.pass || busy}
+            onClick={() => (L?.pass && !busy ? run('game:pass') : explain('pass'))}
+            data-testid="act-pass"
+          >
             {g.phase === 'take_pending' ? 'Пас' : 'Бито'}
           </button>
           {snap.rules.perevodnoy && (
-            <button className="act transfer" disabled={!L?.transfer.length || busy} onClick={transfer} data-testid="act-transfer">
+            <button
+              className="act transfer"
+              aria-disabled={!L?.transfer.length || busy}
+              onClick={() => (L?.transfer.length && !busy ? transfer() : explain('transfer'))}
+              data-testid="act-transfer"
+            >
               <Icon name="transfer" /> Перевести
             </button>
           )}
-          <button className="act" disabled={!L?.take || busy} onClick={() => run('game:take')} data-testid="act-take">
+          <button
+            className="act"
+            aria-disabled={!L?.take || busy}
+            onClick={() => (L?.take && !busy ? run('game:take') : explain('take'))}
+            data-testid="act-take"
+          >
             + Взять
           </button>
         </div>

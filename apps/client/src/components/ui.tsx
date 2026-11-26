@@ -1,6 +1,17 @@
 import { ReactNode, useEffect, useState } from 'react';
 import { CHARACTERS, MemberView, Reaction, Rules, SUIT_SYMBOL, Suit } from '@durak/shared';
-import { useStore } from '../net';
+import { toast, useStore } from '../net';
+import { viewportReport } from '../telegram';
+
+let titleTaps: number[] = [];
+function diagTap() {
+  const t = Date.now();
+  titleTaps = [...titleTaps.filter((x) => t - x < 3000), t];
+  if (titleTaps.length >= 5) {
+    titleTaps = [];
+    toast(viewportReport(), 'info', 15000);
+  }
+}
 
 export const A = (p: string) => `/assets/${p}`;
 export const cardSrc = (c: string) => A(`cards/${c}.svg`);
@@ -22,7 +33,7 @@ export function Header({ title, sub, onBack, right }: { title: ReactNode; sub?: 
           </button>
         )}
       </div>
-      <div className="hdr-title">
+      <div className="hdr-title" onClick={diagTap}>
         <b>{title}</b>
         {sub && <small>{sub}</small>}
       </div>

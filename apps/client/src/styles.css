@@ -63,8 +63,12 @@ input {
 }
 
 .app {
-  position: relative;
-  height: var(--app-height);
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-height, 100%);
+  max-height: 100dvh;
   max-width: 520px;
   margin: 0 auto;
   display: flex;
@@ -710,29 +714,31 @@ input {
 }
 .deck {
   position: absolute;
-  left: 5%;
-  bottom: 13%;
+  left: 4%;
+  bottom: 12%;
   z-index: 2;
   display: flex;
   align-items: flex-end;
   gap: 6px;
 }
 .deck-stack {
+  --dw: clamp(54px, 16vw, 72px);
   position: relative;
-  width: 46px;
-  height: 64px;
+  width: calc(var(--dw) * 1.75);
+  height: calc(var(--dw) * 1.4);
 }
 .deck-stack .trump {
   position: absolute;
-  width: 44px;
-  left: 16px;
-  top: 6px;
+  width: var(--dw);
+  left: calc(var(--dw) * 0.62);
+  top: calc(var(--dw) * 0.2);
   transform: rotate(90deg);
   transform-origin: center;
+  box-shadow: 0 0 0 2px var(--accent), 0 4px 12px rgba(0, 0, 0, 0.5);
 }
 .deck-stack .back {
   position: absolute;
-  width: 44px;
+  width: var(--dw);
   left: 0;
   top: 0;
 }
@@ -745,22 +751,29 @@ input {
   left: -4px;
   bottom: -6px;
   z-index: 3;
-  background: rgba(10, 12, 30, 0.9);
-  border-radius: 9px;
-  padding: 0 7px;
-  font-weight: 700;
-  font-size: 13px;
+  background: rgba(10, 12, 30, 0.92);
+  border-radius: 11px;
+  padding: 1px 9px;
+  font-weight: 800;
+  font-size: 15px;
 }
 .trump-label {
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 600;
   color: #dfe;
   text-shadow: 0 1px 2px #000;
-  margin-left: 26px;
-  line-height: 1.25;
+  margin-left: 2px;
+  line-height: 1.1;
+  text-align: center;
+  background: rgba(5, 30, 28, 0.7);
+  border: 1.5px solid rgba(255, 196, 77, 0.8);
+  border-radius: 12px;
+  padding: 4px 8px 5px;
 }
 .trump-label b {
-  font-size: 18px;
+  font-size: 30px;
   display: block;
+  color: #fff;
 }
 .trump-label .red {
   color: #ff6b7f;
@@ -877,11 +890,13 @@ input {
 .act.transfer {
   background: linear-gradient(180deg, #5d63ff, #3f45d9);
 }
-.act:disabled {
+.act:disabled,
+.act[aria-disabled='true'] {
   opacity: 0.32;
   box-shadow: none;
+  filter: grayscale(0.6);
 }
-.act:active:not(:disabled) {
+.act:active:not(:disabled):not([aria-disabled='true']) {
   transform: scale(0.96);
 }
 .act img {
@@ -1183,8 +1198,8 @@ input {
   animation: pop2 0.2s ease-out;
   max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .toast.error {
   border-color: rgba(255, 92, 122, 0.6);
